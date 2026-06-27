@@ -1,0 +1,120 @@
+// Virtual DOM: createElement → render → diff → patch
+
+function h(type, props = {}, ...children) {
+  return { type, props: props || {}, children: children.flat() };
+}
+
+function createElement(vnode) {
+  if (typeof vnode === "string" || typeof vnode === "number") {
+    return document.createTextNode(String(vnode));
+  }
+  const el = document.createElement(vnode.type);
+  Object.entries(vnode.props).forEach(([k, v]) => {
+    if (k.startsWith("on")) {
+      el.addEventListener(k.slice(2).toLowerCase(), v);
+    } else if (k === "className") {
+      el.className = v;
+    } else if (k === "style" && typeof v === "object") {
+      Object.assign(el.style, v);
+    } else {
+      el.setAttribute(k, v);
+    }
+  });
+  vnode.children.forEach(child => el.appendChild(createElement(child)));
+  return el;
+}
+
+const PATCH = { REPLACE: 0, PROPS: 1, TEXT: 2, REORDER: 3 };
+
+function diff(oldVnode, newVnode) {
+  const patches = [];
+  walk(oldVnode, newVnode, patches, 0);
+  return patches;
+}
+
+let nodeIndex = 0;
+function walk(oldNode, newNode, patches, index) {
+  if (!newNode) {
+    patches.push({ type: PATCH.REPLACE, index, newNode: null });
+  } else if (typeof oldNode === "string" || typeof newNode === "string") {
+    if (oldNode !== newNode) {
+      patches.push({ type: PATCH.TEXT, index, text: newNode });
+    }
+  } else if (oldNode.type !== newNode.type) {
+    patches.push({ type: PATCH.REPLACE, index, newNode });
+  } else {
+    const propsDiff = diffProps(oldNode.props, newNode.props);
+    if (Object.keys(propsDiff).length > 0) {
+      patches.push({ type: PATCH.PROPS, index, props: propsDiff });
+    }
+    diffChildren(oldNode.children, newNode.children, patches, index);
+  }
+}
+
+function diffProps(oldProps, newProps) {
+  const diff = {};
+  const all = { ...oldProps, ...newProps };
+  Object.keys(all).forEach(key => {
+    if (oldProps[key] !== newProps[key]) {
+      diff[key] = newProps[key] ?? null;
+    }
+  });
+  return diff;
+}
+
+function diffChildren(oldChildren, newChildren, patches, parentIndex) {
+  const len = Math.max(oldChildren.length, newChildren.length);
+  for (let i = 0; i < len; i++) {
+    nodeIndex++;
+    walk(oldChildren[i], newChildren[i], patches, nodeIndex);
+  }
+}
+
+function patch(root, patches) {
+  const nodes = Array.from(root.querySelectorAll("*"));
+  nodes.unshift(root);
+  patches.forEach(p => {
+    const el = nodes[p.index];
+    if (!el) return;
+    switch (p.type) {
+      case PATCH.REPLACE:
+        el.parentNode?.replaceChild(p.newNode ? createElement(p.newNode) : document.createTextNode(""), el);
+        break;
+      case PATCH.TEXT:
+        el.textContent = p.text;
+        break;
+      case PATCH.PROPS:
+        Object.entries(p.props).forEach(([k, v]) => {
+          if (v === null) el.removeAttribute(k);
+          else if (k === "className") el.className = v;
+          else el.setAttribute(k, String(v));
+        });
+        break;
+    }
+  });
+}
+
+// --- Demo ---
+const vdom1 = h("div", { className: "app" },
+  h("h1", {}, "Hello World"),
+  h("ul", {},
+    h("li", { style: { color: "red" } }, "Item 1"),
+    h("li", {}, "Item 2")
+  )
+);
+
+const vdom2 = h("div", { className: "app updated" },
+  h("h1", {}, "Hello VDOM"),
+  h("ul", {},
+    h("li", { style: { color: "blue" } }, "Item 1 changed"),
+    h("li", {}, "Item 2"),
+    h("li", {}, "Item 3 new")
+  )
+);
+
+const container = document.getElementById("app");
+container.appendChild(createElement(vdom1));
+nodeIndex = 0;
+const diffs = diff(vdom1, vdom2);
+console.log("Patches:", diffs);
+patch(container.firstChild, diffs);
